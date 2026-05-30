@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>픽셀 아트 → 텍스트 변환기</title>
+<style>
+    body { font-family: 'Segoe UI', sans-serif; margin:0; background:#1e1e1e; color:#ddd; }
+    .container { display:flex; height:100vh; }
+    .sidebar { width:280px; background:#252525; padding:15px; overflow-y:auto; border-right:1px solid #333; }
+    .main { flex:1; display:flex; flex-direction:column; }
+    .preview-area { flex:1; background:#111; display:flex; align-items:center; justify-content:center; position:relative; overflow:auto; }
+    .canvas-container { image-rendering: pixelated; background: repeating-linear-gradient(45deg, #222, #222 10px, #1a1a1a 10px, #1a1a1a 20px); }
+    
+    button { padding:8px 12px; margin:5px 0; background:#0066ff; color:white; border:none; border-radius:4px; cursor:pointer; }
+    button:hover { background:#3388ff; }
+    .list img { width:60px; height:60px; image-rendering:pixelated; border:1px solid #444; margin:3px; cursor:pointer; }
+    .list img.active { border:2px solid #00ffcc; }
+    .controls { padding:10px; background:#222; border-top:1px solid #333; }
+</style>
+</head>
+<body>
+
+<div class="container">
+    <!-- 사이드바 -->
+    <div class="sidebar">
+        <h2>픽셀 아트 변환기</h2>
+        
+        <input type="file" id="fileInput" accept="image/*" multiple style="display:none;">
+        <button onclick="document.getElementById('fileInput').click()">파일 업로드 / 불러오기</button>
+        <div class="hint">이미지 파일 또는 변환된 텍스트/JSON 파일을 함께 선택할 수 있습니다.</div>
+
+        <div style="margin:15px 0;">
+            <label>최대 해상도 제한: 
+                <input type="number" id="maxWidth" value="0" style="width:70px"> × 
+                <input type="number" id="maxHeight" value="0" style="width:70px"> (0 = 무제한)
+            </label>
+        </div>
+
+        <div id="selectedInfo" class="selected-info">업로드 또는 불러오기 후 이미지를 선택하세요.</div>
+
+        <h3>이미지 목록 <span id="imageCount">(0)</span></h3>
+        <div id="imageList" class="list"></div>
+
+        <hr>
+        <button onclick="convertToText()" style="background:#ff8800;">변환 → 텍스트 저장</button>
+        <button onclick="deleteSelectedImage()" style="background:#c040ff;">선택 이미지 삭제</button>
+        <button onclick="clearAllImages()" style="background:#555;">전체 삭제</button>
+    </div>
+
+    <!-- 메인 영역 -->
+    <div class="main">
+        <div class="preview-area" id="previewArea">
+            <canvas id="previewCanvas" class="canvas-container"></canvas>
+        </div>
+
+        <div class="controls">
+            <button onclick="setZoom(1)">원본 크기</button>
+            <button onclick="setZoom(2)">×2</button>
+            <button onclick="setZoom(4)">×4</button>
+            <button onclick="fitToScreen()">꽉 차게 표시</button>
+            
+            <span style="margin-left:20px;">현재 줌: <b id="zoomLevel">1x</b></span>
+        </div>
+    </div>
+</div>
+
+<script src="script.js"></script>
+
+</body>
+</html>
