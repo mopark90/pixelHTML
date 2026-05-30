@@ -6,15 +6,23 @@
 <style>
     body { font-family: 'Segoe UI', sans-serif; margin:0; background:#1e1e1e; color:#ddd; }
     .container { display:flex; height:100vh; }
-    .sidebar { width:280px; background:#252525; padding:15px; overflow-y:auto; border-right:1px solid #333; }
+    .sidebar { width:320px; background:#252525; padding:15px; overflow-y:auto; border-right:1px solid #333; }
     .main { flex:1; display:flex; flex-direction:column; }
     .preview-area { flex:1; background:#111; display:flex; align-items:center; justify-content:center; position:relative; overflow:auto; }
     .canvas-container { image-rendering: pixelated; background: repeating-linear-gradient(45deg, #222, #222 10px, #1a1a1a 10px, #1a1a1a 20px); }
-    
+    .hint { color:#aaa; font-size:12px; margin-top:8px; }
+    .selected-info { color:#99f; margin:10px 0; font-size:13px; }
+    .preview-hint { position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); color:#888; font-size:14px; text-align:center; pointer-events:none; }
+    .preview-meta { position:absolute; left:12px; top:12px; color:#ccc; font-size:13px; background:rgba(0,0,0,.55); padding:8px 10px; border-radius:6px; display:none; white-space:pre-line; max-width:calc(100% - 24px); }
+    .painting-controls { margin-top:12px; padding:10px; background:#1b1b1b; border:1px solid #333; border-radius:8px; }
+    .painting-controls label { display:block; margin-bottom:8px; font-size:13px; color:#ccc; }
+    .painting-controls button { width:100%; }
+    .list-item { display:flex; align-items:center; gap:10px; padding:6px; border:1px solid #333; border-radius:8px; margin-bottom:8px; cursor:pointer; background:#1d1d1d; }
+    .list-item.active { border-color:#00ffcc; background:#1a3333; }
+    .list-meta { flex:1; color:#ddd; font-size:13px; word-break:break-all; }
+    .delete-button { background:#aa3333; margin:0 0 5px 0; }
     button { padding:8px 12px; margin:5px 0; background:#0066ff; color:white; border:none; border-radius:4px; cursor:pointer; }
     button:hover { background:#3388ff; }
-    .list img { width:60px; height:60px; image-rendering:pixelated; border:1px solid #444; margin:3px; cursor:pointer; }
-    .list img.active { border:2px solid #00ffcc; }
     .controls { padding:10px; background:#222; border-top:1px solid #333; }
 </style>
 </head>
@@ -25,9 +33,9 @@
     <div class="sidebar">
         <h2>픽셀 아트 변환기</h2>
         
-        <input type="file" id="fileInput" accept="image/*" multiple style="display:none;">
+        <input type="file" id="fileInput" accept="image/*,.txt,.json,.pxbin" multiple style="display:none;">
         <button onclick="document.getElementById('fileInput').click()">파일 업로드 / 불러오기</button>
-        <div class="hint">이미지 파일 또는 변환된 텍스트/JSON 파일을 함께 선택할 수 있습니다.</div>
+        <div class="hint">이미지, 텍스트, JSON, 바이너리(.pxbin) 파일을 함께 선택할 수 있습니다.</div>
 
         <div style="margin:15px 0;">
             <label>최대 해상도 제한: 
@@ -41,8 +49,13 @@
         <h3>이미지 목록 <span id="imageCount">(0)</span></h3>
         <div id="imageList" class="list"></div>
 
+        <div class="painting-controls">
+            <label>브러시 색상: <input type="color" id="colorPicker" value="#000000"></label>
+            <button type="button" id="paintModeBtn" onclick="togglePaintMode()">그리기 모드 OFF</button>
+        </div>
+
         <hr>
-        <button onclick="convertToText()" style="background:#ff8800;">변환 → 텍스트 저장</button>
+        <button onclick="convertToBinary()" style="background:#ff8800;">변환 → 바이너리 저장</button>
         <button onclick="deleteSelectedImage()" style="background:#c040ff;">선택 이미지 삭제</button>
         <button onclick="clearAllImages()" style="background:#555;">전체 삭제</button>
     </div>
@@ -51,6 +64,8 @@
     <div class="main">
         <div class="preview-area" id="previewArea">
             <canvas id="previewCanvas" class="canvas-container"></canvas>
+            <div id="previewHint" class="preview-hint">이미지를 업로드하거나 불러오면 미리보기가 표시됩니다.</div>
+            <div id="previewMeta" class="preview-meta"></div>
         </div>
 
         <div class="controls">
