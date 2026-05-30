@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>픽셀 바이너리 편집기 (32x32 중심)</title>
+<style>
+    body { margin:0; background:#1e1e1e; color:#ddd; font-family: 'Segoe UI', sans-serif; overflow:hidden; }
+    .container { display:flex; height:100vh; }
+    .sidebar { width:220px; background:#252525; padding:15px; overflow-y:auto; border-right:1px solid #333; }
+    .main { flex:1; display:flex; flex-direction:column; background:#111; }
+    .canvas-area { flex:1; display:flex; align-items:center; justify-content:center; background:#1a1a1a; overflow:auto; position:relative; }
+    #mainCanvas { image-rendering:pixelated; cursor:crosshair; background:#222; box-shadow:0 0 20px rgba(0,0,0,0.6); }
+    
+    .palette { display:grid; grid-template-columns:repeat(4, 1fr); gap:4px; margin:15px 0; }
+    .color { width:40px; height:40px; border:2px solid #555; cursor:pointer; box-sizing:border-box; }
+    .color.active { border:3px solid #00ffcc; }
+    .color.transparent { background:repeating-linear-gradient(45deg,#000,#000 8px,#444 8px,#444 16px); }
+
+    button { padding:8px 12px; margin:4px 0; background:#0066ff; color:white; border:none; border-radius:4px; cursor:pointer; width:100%; }
+    button:hover { background:#3388ff; }
+    .list img { width:48px; height:48px; image-rendering:pixelated; border:1px solid #444; margin:3px; cursor:pointer; }
+</style>
+</head>
+<body>
+
+<div class="container">
+    <!-- 왼쪽 사이드바: 설정 + 팔레트 -->
+    <div class="sidebar">
+        <h2>바이너리 편집기</h2>
+        
+        <label>크기 (정사각형): 
+            <select id="sizeSelect">
+                <option value="16">16×16</option>
+                <option value="24">24×24</option>
+                <option value="32" selected>32×32</option>
+                <option value="48">48×48</option>
+                <option value="64">64×64</option>
+            </select>
+        </label>
+        <button onclick="newSprite()">새 스프라이트 만들기</button>
+
+        <h3>팔레트 (16색)</h3>
+        <div id="palette" class="palette"></div>
+        
+        <button onclick="savePalette()">팔레트 저장</button>
+        <button onclick="loadPalette()">팔레트 불러오기</button>
+
+        <hr>
+        <button onclick="saveBinary()" style="background:#ff8800;">Binary 저장 (.pxs)</button>
+        <button onclick="document.getElementById('loadFile').click()">Binary 불러오기</button>
+        <input type="file" id="loadFile" accept=".pxs" style="display:none;" onchange="loadBinary(event)">
+    </div>
+
+    <!-- 중앙 편집 영역 -->
+    <div class="main">
+        <div class="canvas-area" id="canvasArea">
+            <canvas id="mainCanvas"></canvas>
+        </div>
+        
+        <div style="background:#222; padding:8px; text-align:center;">
+            <button onclick="setZoom(1)">1×</button>
+            <button onclick="setZoom(4)">4×</button>
+            <button onclick="setZoom(8)">8×</button>
+            <button onclick="setZoom(16)">16×</button>
+            <span style="margin-left:15px;">Zoom: <b id="zoomText">4×</b></span>
+        </div>
+    </div>
+
+    <!-- 오른쪽: 저장된 스프라이트 목록 -->
+    <div class="sidebar" style="border-left:1px solid #333; border-right:none;">
+        <h3>스프라이트 목록</h3>
+        <div id="spriteList" style="display:flex; flex-wrap:wrap;"></div>
+    </div>
+</div>
+
+<script>
+// ==================== 설정 ====================
+let currentSize = 32;
+let palette = Array(16).fill(null).map((_, i) => i === 0 ? 
+    {r:0, g:0, b:0, a:0} : {r: i*15, g: i*10, b: 200, a:255});
+let selectedColorIndex = 1;
+let pixels = []; // 1차원 배열 (index 0~15)
+let currentZoom = 4;
+let sprites = []; // 저장된 스프라이트 목록
+let isDrawing = false;
+
+// ==================== 초기화 ====================
+function init() {
+    createPaletteUI();
+    newSprite();
+}
+
+function createPaletteUI() {
+    const container = document.getElementById('palette');
+    container.innerHTML = '';
+    
+    palette.forEach((color, i) => {
+        const div = document.createElement('div');
+        div.className = 'color';
+        if (i === 0) div.classList.add('transparent');
+        else div.style.backgroundColor = `rgb(${color.r},${color.g},${color.b})`;
+        
+        div.onclick = () => selectColor(i);
+        container.appendChild(div);
+    });
+}
+
+function selectColor(index) {
+    selectedColorIndex = index;
+    document.querySelectorAll('.color').forEach((el, i) => {
+        el.classList.toggle('active', i === index);
+    });
+}
+
+// ==================== 새 스프라이트 ====================
+function newSprite() {
+    currentSize = parseInt(document.getElementById('sizeSelect').value);
+    pixels = new Array(currentSize * currentSize).fill(0); // 0 = 투명
+    renderCanvas();
+}
+
+// ==================== 캔버스 렌더링 ====================
+const canvas = document.getElementById('mainCanvas');
+const ctx = canvas.getContext('2d');
+
+function renderCanvas() {
+    canvas.width = currentSize;
+    canvas.height = currentSize;
+    ctx.imageSmoothingEnabled = false;
+    
+    for (let y = 0; y < currentSize; y++) {
+        for (let x = 0; x < currentSize; x++) {
+            const idx = pixels[y * currentSize + x];
+            const color = palette[idx];
+            ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${color.a})`;
+            ctx.fillRect(x, y, 1, 1);
+        }
+    }
+    
+    canvas.style.width = (currentSize * currentZoom) + 'px';
+    canvas.style.height = (currentSize * currentZoom) + 'px';
+}
+
+// ==================== 그리기 ====================
+canvas.addEventListener('mousedown', (e) => { isDrawing = true; drawPixel(e); });
+canvas.addEventListener('mousemove', (e) => { if (isDrawing) drawPixel(e); });
+canvas.addEventListener('mouseup', () => isDrawing = false);
+canvas.addEventListener('mouseleave', () => isDrawing = false);
+
+function drawPixel(e) {
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.floor((e.clientX - rect.left) / currentZoom);
+    const y = Math.floor((e.clientY - rect.top) / currentZoom);
+    
+    if (x < 0 || x >= currentSize || y < 0 || y >= currentSize) return;
+    
+    pixels[y * currentSize + x] = selectedColorIndex;
+    renderCanvas();
+}
+
+// ==================== 줌 ====================
+function setZoom(zoom) {
+    currentZoom = zoom;
+    document.getElementById('zoomText').textContent = zoom + '×';
+    renderCanvas();
+}
+
+// ==================== 4bit Packed + RLE 저장 ====================
+function saveBinary() {
+    const packed = pack4Bit(pixels);
+    const compressed = rleCompress(packed);
+    
+    const buffer = new ArrayBuffer(8 + compressed.length);
+    const view = new DataView(buffer);
+    const uint8 = new Uint8Array(buffer);
+
+    uint8.set([0x50, 0x58, 0x53, 0x31], 0);           // PXS1 (Pixel Simple v1)
+    view.setUint16(4, currentSize, true);             // Width
+    view.setUint16(6, currentSize, true);             // Height
+    uint8.set(compressed, 8);
+
+    const blob = new Blob([uint8], {type: 'application/octet-stream'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `sprite_${currentSize}x${currentSize}.pxs`;
+    a.click();
+
+    // 리스트에 추가
+    addToSpriteList(pixels.slice(), currentSize);
+}
+
+// 4bit packing
+function pack4Bit(data) {
+    const result = new Uint8Array(Math.ceil(data.length / 2));
+    for (let i = 0; i < data.length; i += 2) {
+        result[i/2] = (data[i] << 4) | data[i+1];
+    }
+    return result;
+}
+
+// RLE 압축
+function rleCompress(data) {
+    const result = [];
+    let i = 0;
+    while (i < data.length) {
+        let count = 1;
+        while (i + count < data.length && data[i + count] === data[i] && count < 255) count++;
+        result.push(data[i]);
+        result.push(count);
+        i += count;
+    }
+    return new Uint8Array(result);
+}
+
+// ==================== 스프라이트 목록 ====================
+function addToSpriteList(pixelData, size) {
+    sprites.push({pixels: pixelData, size});
+    renderSpriteList();
+}
+
+function renderSpriteList() {
+    const container = document.getElementById('spriteList');
+    container.innerHTML = '';
+    
+    sprites.forEach((sprite, i) => {
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = sprite.size;
+        tempCanvas.height = sprite.size;
+        const tctx = tempCanvas.getContext('2d');
+        
+        for (let y = 0; y < sprite.size; y++) {
+            for (let x = 0; x < sprite.size; x++) {
+                const idx = sprite.pixels[y * sprite.size + x];
+                const c = palette[idx];
+                tctx.fillStyle = `rgba(${c.r},${c.g},${c.b},${c.a})`;
+                tctx.fillRect(x, y, 1, 1);
+            }
+        }
+        
+        const img = document.createElement('img');
+        img.src = tempCanvas.toDataURL();
+        img.onclick = () => loadSpriteToEditor(i);
+        container.appendChild(img);
+    });
+}
+
+function loadSpriteToEditor(index) {
+    const sprite = sprites[index];
+    currentSize = sprite.size;
+    pixels = sprite.pixels.slice();
+    document.getElementById('sizeSelect').value = currentSize;
+    renderCanvas();
+}
+
+// ==================== 팔레트 저장/불러오기 ====================
+function savePalette() {
+    const data = JSON.stringify(palette);
+    const blob = new Blob([data], {type: 'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'palette.json';
+    a.click();
+}
+
+function loadPalette() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json';
+    input.onchange = e => {
+        const file = e.target.files[0];
+        const reader = new FileReader();
+        reader.onload = ev => {
+            palette = JSON.parse(ev.target.result);
+            createPaletteUI();
+            renderCanvas();
+        };
+        reader.readAsText(file);
+    };
+    input.click();
+}
+
+// ==================== 불러오기 ====================
+async function loadBinary(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    
+    const buffer = await file.arrayBuffer();
+    const uint8 = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+
+    if (uint8[0] !== 0x50 || uint8[1] !== 0x58 || uint8[2] !== 0x53) {
+        alert("올바른 .pxs 파일이 아닙니다.");
+        return;
+    }
+
+    const size = view.getUint16(4, true);
+    let offset = 8;
+    const compressed = uint8.slice(offset);
+    
+    // 1. RLE 복원 → 4bit packed 데이터
+    const packed = rleDecompress(compressed);
+    
+    // 2. 4bit packed → 실제 pixel indices (0~15)로 복원
+    const pixelData = new Array(size * size).fill(0);
+    let pixelIndex = 0;
+    
+    for (let i = 0; i < packed.length; i++) {
+        const byte = packed[i];
+        if (pixelIndex < pixelData.length) {
+            pixelData[pixelIndex++] = (byte >> 4) & 0x0F;     // 상위 4bit
+        }
+        if (pixelIndex < pixelData.length) {
+            pixelData[pixelIndex++] = byte & 0x0F;            // 하위 4bit
+        }
+    }
+
+    // 편집기에 로드
+    currentSize = size;
+    pixels = pixelData;
+    document.getElementById('sizeSelect').value = size;
+    renderCanvas();
+    
+    // 리스트에도 추가
+    addToSpriteList(pixelData.slice(), size);
+    
+    console.log(`로드 완료: ${size}×${size}, ${pixelData.length} 픽셀`);
+}
+
+function rleDecompress(compressed) {
+    const result = [];
+    for (let i = 0; i < compressed.length; i += 2) {
+        const value = compressed[i];
+        const count = compressed[i + 1];
+        for (let j = 0; j < count; j++) {
+            result.push(value);
+        }
+    }
+    return result;
+}
+
+// ==================== 시작 ====================
+init();
+</script>
+</body>
+</html>
