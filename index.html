@@ -21,6 +21,7 @@
     .list-item.active { border-color:#00ffcc; background:#1a3333; }
     .list-meta { flex:1; color:#ddd; font-size:13px; word-break:break-all; }
     .delete-button { background:#aa3333; margin:0 0 5px 0; }
+    .thumb { width:80px; height:80px; object-fit:cover; border:1px solid #333; border-radius:4px; }
     button { padding:8px 12px; margin:5px 0; background:#0066ff; color:white; border:none; border-radius:4px; cursor:pointer; }
     button:hover { background:#3388ff; }
     .controls { padding:10px; background:#222; border-top:1px solid #333; }
@@ -52,6 +53,7 @@
         <div class="painting-controls">
             <label>브러시 색상: <input type="color" id="colorPicker" value="#000000"></label>
             <button type="button" id="paintModeBtn" onclick="togglePaintMode()">그리기 모드 OFF</button>
+            <button type="button" id="eyedropperBtn" onclick="toggleEyedropperMode()" style="background:#4a9eff;">스포이드 OFF</button>
         </div>
 
         <hr>
@@ -64,6 +66,7 @@
     <div class="main">
         <div class="preview-area" id="previewArea">
             <canvas id="previewCanvas" class="canvas-container"></canvas>
+            <canvas id="pointerCanvas" style="position:absolute; top:0; left:0; cursor:crosshair; display:none;"></canvas>
             <div id="previewHint" class="preview-hint">이미지를 업로드하거나 불러오면 미리보기가 표시됩니다.</div>
             <div id="previewMeta" class="preview-meta"></div>
         </div>

@@ -3,7 +3,9 @@ let currentIndex = -1;
 let currentZoom = 1;
 let isPaintMode = false;
 let isPainting = false;
+let isEyedropperMode = false;
 let currentBrushColor = '#000000';
+let activePointerId = null;
 
 const fileInput = document.getElementById('fileInput');
 const maxWidthInput = document.getElementById('maxWidth');
@@ -12,7 +14,9 @@ const selectedInfo = document.getElementById('selectedInfo');
 const previewHint = document.getElementById('previewHint');
 const previewMeta = document.getElementById('previewMeta');
 const previewCanvas = document.getElementById('previewCanvas');
+const pointerCanvas = document.getElementById('pointerCanvas');
 const paintModeBtn = document.getElementById('paintModeBtn');
+const eyedropperBtn = document.getElementById('eyedropperBtn');
 const colorPicker = document.getElementById('colorPicker');
 
 fileInput.addEventListener('change', async (event) => {
@@ -231,15 +235,68 @@ function togglePaintMode() {
     isPaintMode = !isPaintMode;
     paintModeBtn.textContent = isPaintMode ? '그리기 모드 ON' : '그리기 모드 OFF';
     previewCanvas.style.cursor = isPaintMode ? 'crosshair' : 'default';
+    isEyedropperMode = false;
+    eyedropperBtn.textContent = '스포이드 OFF';
+    updatePointerCanvas();
     if (!isPaintMode) {
         isPainting = false;
+        pointerCanvas.style.display = 'none';
     }
+}
+
+function toggleEyedropperMode() {
+    if (!isPaintMode) return;
+    isEyedropperMode = !isEyedropperMode;
+    eyedropperBtn.textContent = isEyedropperMode ? '스포이드 ON' : '스포이드 OFF';
+    previewCanvas.style.cursor = isEyedropperMode ? 'grab' : 'crosshair';
+    updatePointerCanvas();
+}
+
+function updatePointerCanvas() {
+    if (currentIndex < 0) return;
+    const item = images[currentIndex];
+    if (isPaintMode && !isEyedropperMode) {
+        const area = document.getElementById('previewArea');
+        pointerCanvas.width = area.clientWidth;
+        pointerCanvas.height = area.clientHeight;
+        pointerCanvas.style.display = 'block';
+    } else {
+        pointerCanvas.style.display = 'none';
+    }
+}
+
+function drawPointerRect(canvasX, canvasY) {
+    if (!isPaintMode || isEyedropperMode || currentIndex < 0) return;
+    
+    const canvas = document.getElementById('previewCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const area = document.getElementById('previewArea');
+    
+    const ctx = pointerCanvas.getContext('2d');
+    ctx.clearRect(0, 0, pointerCanvas.width, pointerCanvas.height);
+    
+    const pixelW = rect.width / canvas.width;
+    const pixelH = rect.height / canvas.height;
+    
+    const drawX = canvasX * pixelW;
+    const drawY = canvasY * pixelH;
+    
+    ctx.strokeStyle = '#00ffcc';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(drawX - 0.5, drawY - 0.5, pixelW + 1, pixelH + 1);
+    
+    ctx.fillStyle = 'rgba(0, 255, 204, 0.1)';
+    ctx.fillRect(drawX, drawY, pixelW, pixelH);
 }
 
 function getCanvasCoordinates(event) {
     const rect = previewCanvas.getBoundingClientRect();
-    const x = Math.floor((event.clientX - rect.left) * (previewCanvas.width / rect.width));
-    const y = Math.floor((event.clientY - rect.top) * (previewCanvas.height / rect.height));
+    const cssX = event.clientX - rect.left;
+    const cssY = event.clientY - rect.top;
+    const scaleX = previewCanvas.width / rect.width;
+    const scaleY = previewCanvas.height / rect.height;
+    const x = Math.floor(cssX * scaleX);
+    const y = Math.floor(cssY * scaleY);
     return { x, y };
 }
 
@@ -247,18 +304,40 @@ function paintAtEvent(event) {
     if (!isPaintMode || currentIndex < 0) return;
     const { x, y } = getCanvasCoordinates(event);
     if (x < 0 || y < 0 || x >= previewCanvas.width || y >= previewCanvas.height) return;
-    paintPixel(x, y);
+    
+    if (isEyedropperMode) {
+        pickColor(x, y);
+    } else {
+        paintPixel(x, y);
+    }
+}
+
+function pickColor(x, y) {
+    const item = images[currentIndex];
+    const index = (y * item.width + x) * 4;
+    const r = item.data.data[index];
+    const g = item.data.data[index + 1];
+    const b = item.data.data[index + 2];
+    const hex = `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+    currentBrushColor = hex;
+    colorPicker.value = hex;
 }
 
 function paintPixel(x, y) {
+    if (currentIndex < 0) return;
     const item = images[currentIndex];
     const color = hexToRgba(currentBrushColor);
     const index = (y * item.width + x) * 4;
     item.data.data[index] = color.r;
     item.data.data[index + 1] = color.g;
     item.data.data[index + 2] = color.b;
-    item.data.data[index + 3] = 255;
-    drawPreview();
+    item.data.data[index + 3] = color.a;
+
+    // Draw only the modified pixel to the preview canvas to avoid
+    // re-rendering the entire image (which previously triggered zoom resets).
+    const ctx = previewCanvas.getContext('2d');
+    ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${(color.a / 255).toFixed(3)})`;
+    ctx.fillRect(x, y, 1, 1);
 }
 
 function hexToRgba(hex) {
@@ -274,16 +353,55 @@ function hexToRgba(hex) {
 function handleCanvasPointerDown(event) {
     if (!isPaintMode) return;
     isPainting = true;
+    activePointerId = event.pointerId ?? null;
+    try {
+        if (activePointerId != null && previewCanvas.setPointerCapture) {
+            previewCanvas.setPointerCapture(activePointerId);
+        }
+    } catch (e) {
+        // ignore
+    }
     paintAtEvent(event);
 }
 
 function handleCanvasPointerMove(event) {
-    if (!isPaintMode || !isPainting) return;
-    paintAtEvent(event);
+    if (!isPaintMode) return;
+    if (isPainting) {
+        paintAtEvent(event);
+    }
+    if (!isEyedropperMode && currentIndex >= 0) {
+        const { x, y } = getCanvasCoordinates(event);
+        if (x >= 0 && y >= 0 && x < previewCanvas.width && y < previewCanvas.height) {
+            drawPointerRect(x, y);
+        } else {
+            pointerCanvas.getContext('2d').clearRect(0, 0, pointerCanvas.width, pointerCanvas.height);
+        }
+    }
+}
+
+function handlePointerCanvasMove(event) {
+    if (!isPaintMode || isEyedropperMode || currentIndex < 0) return;
+    const canvas = document.getElementById('previewCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (event.clientY - rect.top) * (canvas.height / rect.height);
+    if (x >= 0 && y >= 0 && x < canvas.width && y < canvas.height) {
+        drawPointerRect(Math.floor(x), Math.floor(y));
+    } else {
+        pointerCanvas.getContext('2d').clearRect(0, 0, pointerCanvas.width, pointerCanvas.height);
+    }
 }
 
 function handlePointerUp() {
     isPainting = false;
+    try {
+        if (activePointerId != null && previewCanvas.releasePointerCapture) {
+            previewCanvas.releasePointerCapture(activePointerId);
+        }
+    } catch (e) {
+        // ignore
+    }
+    activePointerId = null;
 }
 
 async function convertToBinary() {
@@ -340,29 +458,87 @@ function buildBinaryBuffer(item) {
     return buffer;
 }
 
-function buildPalette(data) {
-    const palette = [];
-    const paletteMap = new Map();
-    const pixels = [];
-    const raw = new Uint8Array(data.length);
-
+function buildPalette(data, maxColors = 256) {
+    const colorFreq = new Map();
+    
+    // 색상 빈도 수집
     for (let i = 0; i < data.length; i += 4) {
         const r = data[i];
         const g = data[i + 1];
         const b = data[i + 2];
         const a = data[i + 3];
         const key = `${r},${g},${b},${a}`;
-        let index = paletteMap.get(key);
-        if (index === undefined) {
-            index = palette.length;
-            paletteMap.set(key, index);
-            palette.push([r, g, b, a]);
-        }
-        pixels.push(index);
-        raw.set([r, g, b, a], i);
+        colorFreq.set(key, (colorFreq.get(key) || 0) + 1);
     }
 
+    // 색상이 maxColors 이하면 그대로 사용
+    if (colorFreq.size <= maxColors) {
+        const palette = Array.from(colorFreq.keys()).map(key => {
+            const [r, g, b, a] = key.split(',').map(Number);
+            return [r, g, b, a];
+        });
+        const paletteMap = new Map();
+        palette.forEach((color, index) => {
+            paletteMap.set(`${color[0]},${color[1]},${color[2]},${color[3]}`, index);
+        });
+        
+        const pixels = [];
+        const raw = new Uint8Array(data.length);
+        for (let i = 0; i < data.length; i += 4) {
+            const key = `${data[i]},${data[i + 1]},${data[i + 2]},${data[i + 3]}`;
+            pixels.push(paletteMap.get(key));
+            raw.set([data[i], data[i + 1], data[i + 2], data[i + 3]], i);
+        }
+        return { palette, pixels, raw };
+    }
+
+    // 색상 양자화: 빈도가 높은 maxColors개만 유지
+    const sortedColors = Array.from(colorFreq.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, maxColors)
+        .map(([key]) => key.split(',').map(Number));
+
+    const palette = sortedColors.map(([r, g, b, a]) => [r, g, b, a]);
+    
+    // 모든 색상을 팔레트의 가장 가까운 색상으로 매핑
+    const colorMap = new Map();
+    for (const [colorKey, freq] of colorFreq.entries()) {
+        if (colorMap.has(colorKey)) continue;
+        const [r, g, b, a] = colorKey.split(',').map(Number);
+        const closestIndex = findClosestColor(palette, [r, g, b, a]);
+        colorMap.set(colorKey, closestIndex);
+    }
+
+    const paletteMap = new Map();
+    palette.forEach((color, index) => {
+        paletteMap.set(`${color[0]},${color[1]},${color[2]},${color[3]}`, index);
+    });
+
+    const pixels = [];
+    const raw = new Uint8Array(data.length);
+    for (let i = 0; i < data.length; i += 4) {
+        const key = `${data[i]},${data[i + 1]},${data[i + 2]},${data[i + 3]}`;
+        const mappedIndex = colorMap.get(key);
+        pixels.push(mappedIndex);
+        const [r, g, b, a] = palette[mappedIndex];
+        raw.set([r, g, b, a], i);
+    }
+    
     return { palette, pixels, raw };
+}
+
+function findClosestColor(palette, [r, g, b, a]) {
+    let minDist = Infinity;
+    let closestIndex = 0;
+    for (let i = 0; i < palette.length; i++) {
+        const [pr, pg, pb, pa] = palette[i];
+        const dist = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2 + (a - pa) ** 2;
+        if (dist < minDist) {
+            minDist = dist;
+            closestIndex = i;
+        }
+    }
+    return closestIndex;
 }
 
 function downloadBinary(buffer, filename) {
@@ -594,16 +770,19 @@ function getPreviewMetaText(item, typeLabel) {
         return `파일 타입: ${typeLabel}`;
     }
     const estimates = estimateSizes(item);
-    return `파일 타입: ${typeLabel}\n픽셀 수: ${item.width}×${item.height} = ${item.width * item.height}\n팔레트 색상: ${estimates.paletteCount}\n원시 RGBA 예상: ${formatBytes(estimates.rawBytes)}\n팔레트 바이너리 예상: ${formatBytes(estimates.binaryBytes)}${estimates.usePalette ? '' : ' (팔레트 미사용)'}${estimates.binaryBytes >= estimates.rawBytes ? '\nRAW가 더 작음' : '\n팔레트 바이너리 유리함'}`;
+    const paletteInfo = estimates.paletteCount > 256 
+        ? `팔레트 색상: ${estimates.paletteCount} → ${estimates.quantizedCount}로 압축`
+        : `팔레트 색상: ${estimates.paletteCount}`;
+    return `파일 타입: ${typeLabel}\n픽셀 수: ${item.width}×${item.height} = ${item.width * item.height}\n${paletteInfo}\n원시 RGBA 예상: ${formatBytes(estimates.rawBytes)}\n팔레트 바이너리 예상: ${formatBytes(estimates.binaryBytes)}${estimates.usePalette ? '' : ' (팔레트 미사용)'}${estimates.binaryBytes >= estimates.rawBytes ? '\nRAW가 더 작음' : '\n팔레트 바이너리 유리함'}`;
 }
 
 function estimateSizes(item) {
     const N = item.width * item.height;
     const rawBytes = 4 * N;
-    const { paletteCount } = buildPaletteInfo(item.data.data);
+    const { paletteCount, quantizedCount } = buildPaletteInfo(item.data.data);
     const headerSize = 10;
-    const binaryBytes = paletteCount <= 255 ? headerSize + paletteCount * 4 + N : headerSize + 4 * N;
-    return { rawBytes, paletteCount, binaryBytes, usePalette: paletteCount <= 255 };
+    const binaryBytes = quantizedCount <= 255 ? headerSize + quantizedCount * 4 + N : headerSize + 4 * N;
+    return { rawBytes, paletteCount, quantizedCount, binaryBytes, usePalette: quantizedCount <= 255 };
 }
 
 function buildPaletteInfo(data) {
@@ -611,7 +790,9 @@ function buildPaletteInfo(data) {
     for (let i = 0; i < data.length; i += 4) {
         paletteMap.add(`${data[i]},${data[i + 1]},${data[i + 2]},${data[i + 3]}`);
     }
-    return { paletteCount: paletteMap.size };
+    const uniqueColors = paletteMap.size;
+    const quantizedCount = Math.min(uniqueColors, 256);
+    return { paletteCount: uniqueColors, quantizedCount };
 }
 
 function formatBytes(bytes) {
@@ -679,9 +860,27 @@ colorPicker.addEventListener('change', (event) => {
     currentBrushColor = event.target.value;
 });
 
-previewCanvas.addEventListener('mousedown', handleCanvasPointerDown);
-previewCanvas.addEventListener('mousemove', handleCanvasPointerMove);
-document.addEventListener('mouseup', handlePointerUp);
+// Use pointer events and pointer capture for smoother/continuous painting.
+previewCanvas.addEventListener('pointerdown', handleCanvasPointerDown);
+previewCanvas.addEventListener('pointermove', handleCanvasPointerMove);
+pointerCanvas.addEventListener('mousemove', handlePointerCanvasMove);
+pointerCanvas.addEventListener('pointerdown', (event) => {
+    if (isPaintMode && !isEyedropperMode) {
+        const { x, y } = getCanvasCoordinates(event);
+        if (x >= 0 && y >= 0 && x < previewCanvas.width && y < previewCanvas.height) {
+            paintPixel(x, y);
+        }
+    }
+});
+window.addEventListener('pointerup', handlePointerUp);
+
+// Prevent the preview area from expanding the layout when canvas is larger;
+// allow scrolling instead.
+const previewAreaEl = document.getElementById('previewArea');
+if (previewAreaEl) {
+    previewAreaEl.style.overflow = 'auto';
+    previewAreaEl.style.minWidth = '0';
+}
 
 drawPlaceholder();
 renderImageList();
