@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<title>픽셀 바이너리 편집기 v2.1</title>
+<title>픽셀 바이너리 편집기 v2.3 - 위아래 버튼</title>
 <style>
     body { margin:0; background:#1e1e1e; color:#ddd; font-family: 'Segoe UI', sans-serif; overflow:hidden; }
     .container { display:flex; height:100vh; }
@@ -10,12 +10,22 @@
     .main { flex:1; display:flex; flex-direction:column; background:#111; }
     .canvas-area { flex:1; display:flex; align-items:center; justify-content:center; background:#1a1a1a; overflow:auto; position:relative; }
     #mainCanvas { image-rendering:pixelated; cursor:crosshair; background:#222; box-shadow:0 0 20px rgba(0,0,0,0.6); }
-    
+
     .palette { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin:15px 0; }
-    .color { width:44px; height:44px; border:2px solid #555; cursor:pointer; box-sizing:border-box; position:relative; }
+    .color { width:44px; height:44px; border:2px solid #555; cursor:pointer; position:relative; }
     .color.active { border:3px solid #00ffcc; }
     .color.transparent { background:repeating-linear-gradient(45deg,#000,#000 8px,#444 8px,#444 16px); }
-    .color .index { position:absolute; bottom:1px; right:1px; font-size:10px; background:rgba(0,0,0,0.7); padding:0 4px; border-radius:2px; }
+
+    .sprite-list { display:flex; flex-direction:column; gap:4px; }
+    .sprite-item {
+        display:flex; align-items:center; gap:8px;
+        background:#2a2a2a; padding:8px; border-radius:4px;
+    }
+    .sprite-item.active { background:#0066ff; }
+    .sprite-thumb { width:48px; height:48px; image-rendering:pixelated; background:#111; border:1px solid #444; }
+    .sprite-name { flex:1; background:transparent; border:none; color:#ddd; }
+    .sprite-name:focus { outline:none; background:#333; }
+    .move-btn { padding:4px 8px; background:#444; border:none; color:white; cursor:pointer; border-radius:3px; }
 </style>
 </head>
 <body>
@@ -64,7 +74,7 @@
     </div>
 
     <!-- 오른쪽: 저장된 스프라이트 목록 -->
-    <div class="sidebar" style="border-left:1px solid #333; border-right:none;">
+    <div class="sidebar" style="border-left:1px solid #333; border-right:none; width:300px;">
         <h3>스프라이트 목록</h3>
         <div id="spriteList" class="list" style="display:flex; flex-wrap:wrap;"></div>
     </div>
@@ -177,7 +187,20 @@ function hexToRgb(hex) {
 // ==================== 새 스프라이트 ====================
 function newSprite() {
     currentSize = parseInt(document.getElementById('sizeSelect').value);
-    pixels = new Array(currentSize * currentSize).fill(0); // 0 = 투명
+    pixels = new Array(currentSize * currentSize).fill(0);
+
+    const newSpriteObj = {
+        id: Date.now(),
+        name: `sprite_${sprites.length + 1}`,
+        pixels: pixels.slice(),   // 깊은 복사
+        size: currentSize,
+        visible: true
+    };
+
+    sprites.push(newSpriteObj);
+    currentSpriteIndex = sprites.length - 1;
+    
+    renderSpriteList();
     renderCanvas();
 }
 
@@ -308,27 +331,39 @@ function addToSpriteList(pixelData, size) {
 function renderSpriteList() {
     const container = document.getElementById('spriteList');
     container.innerHTML = '';
-    
-    sprites.forEach((sprite, i) => {
-        const tempCanvas = document.createElement('canvas');
-        tempCanvas.width = sprite.size;
-        tempCanvas.height = sprite.size;
-        const tctx = tempCanvas.getContext('2d');
-        
-        for (let y = 0; y < sprite.size; y++) {
-            for (let x = 0; x < sprite.size; x++) {
-                const idx = sprite.pixels[y * sprite.size + x];
-                const c = palette[idx];
-                tctx.fillStyle = `rgba(${c.r},${c.g},${c.b},${c.a})`;
-                tctx.fillRect(x, y, 1, 1);
-            }
-        }
-        
-        const img = document.createElement('img');
-        img.src = tempCanvas.toDataURL();
-        img.onclick = () => loadSpriteToEditor(i);
-        container.appendChild(img);
+
+    sprites.forEach((sprite, index) => {
+        const item = document.createElement('div');
+        item.className = `sprite-item ${index === currentSpriteIndex ? 'active' : ''}`;
+
+        item.innerHTML = `
+            <img class="sprite-thumb" src="${getThumbnail(sprite)}">
+            <input type="text" class="sprite-name" value="${sprite.name}" onchange="renameSprite(${index}, this.value)">
+            <button class="move-btn" onclick="moveUp(${index})">↑</button>
+            <button class="move-btn" onclick="moveDown(${index})">↓</button>
+            <button onclick="toggleVisible(${index}); event.stopImmediatePropagation();">👁</button>
+            <button onclick="deleteSprite(${index}); event.stopImmediatePropagation();" style="color:#ff6666;">×</button>
+        `;
+
+        item.onclick = () => loadSpriteToEditor(index);
+        container.appendChild(item);
     });
+}
+
+function getThumbnail(sprite) {
+    const temp = document.createElement('canvas');
+    temp.width = sprite.size;
+    temp.height = sprite.size;
+    const tctx = temp.getContext('2d');
+    for (let y = 0; y < sprite.size; y++) {
+        for (let x = 0; x < sprite.size; x++) {
+            const idx = sprite.pixels[y * sprite.size + x];
+            const c = palette[idx];
+            tctx.fillStyle = `rgba(${c.r},${c.g},${c.b},${c.a})`;
+            tctx.fillRect(x, y, 1, 1);
+        }
+    }
+    return temp.toDataURL();
 }
 
 function loadSpriteToEditor(index) {
@@ -337,6 +372,43 @@ function loadSpriteToEditor(index) {
     pixels = sprite.pixels.slice();
     document.getElementById('sizeSelect').value = currentSize;
     renderCanvas();
+    renderSpriteList();
+}
+
+// ==================== 순서 이동 ====================
+function moveUp(index) {
+    if (index <= 0) return;
+    [sprites[index], sprites[index-1]] = [sprites[index-1], sprites[index]];
+    if (currentSpriteIndex === index) currentSpriteIndex--;
+    else if (currentSpriteIndex === index-1) currentSpriteIndex++;
+    renderSpriteList();
+}
+
+function moveDown(index) {
+    if (index >= sprites.length - 1) return;
+    [sprites[index], sprites[index+1]] = [sprites[index+1], sprites[index]];
+    if (currentSpriteIndex === index) currentSpriteIndex++;
+    else if (currentSpriteIndex === index+1) currentSpriteIndex--;
+    renderSpriteList();
+}
+
+// ==================== 기타 함수 ====================
+function renameSprite(index, newName) {
+    sprites[index].name = newName || `sprite_${index+1}`;
+}
+
+function toggleVisible(index) {
+    sprites[index].visible = !sprites[index].visible;
+    renderSpriteList();
+}
+
+function deleteSprite(index) {
+    if (confirm('삭제하시겠습니까?')) {
+        sprites.splice(index, 1);
+        if (currentSpriteIndex >= sprites.length) currentSpriteIndex = sprites.length - 1;
+        renderSpriteList();
+        if (sprites.length > 0) loadSpriteToEditor(currentSpriteIndex);
+    }
 }
 
 // ==================== 팔레트 저장/불러오기 ====================
@@ -410,7 +482,17 @@ async function loadBinary(e) {
     renderCanvas();
     
     // 리스트에도 추가
-    addToSpriteList(pixelData.slice(), size);
+    const newSpriteObj = {
+        id: Date.now(),
+        name: file.name.replace('.pxs', ''),
+        pixels: pixelData,
+        size: size,
+        visible: true
+    };
+
+    sprites.push(newSpriteObj);
+    currentSpriteIndex = sprites.length - 1;
+    renderSpriteList();
     
     console.log(`로드 완료: ${size}×${size}, ${pixelData.length} 픽셀`);
 }
