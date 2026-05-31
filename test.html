@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<title>픽셀 바이너리 편집기 v2.3 - 위아래 버튼</title>
+<title>픽셀 바이너리 편집기 v2.4</title>
 <style>
     body { margin:0; background:#1e1e1e; color:#ddd; font-family: 'Segoe UI', sans-serif; overflow:hidden; }
     .container { display:flex; height:100vh; }
@@ -53,6 +53,11 @@
         <button onclick="loadPalette()">팔레트 불러오기</button>
 
         <hr>
+        <button onclick="saveProject()" style="background:#00cc66;">프로젝트 전체 저장 (.pxproj)</button>
+        <button onclick="document.getElementById('loadProjectFile').click()">프로젝트 불러오기</button>
+        <input type="file" id="loadProjectFile" accept=".pxproj" style="display:none;" onchange="loadProject(event)">
+
+        <hr>
         <button onclick="saveBinary()" style="background:#ff8800;">Binary 저장 (.pxs)</button>
         <button onclick="document.getElementById('loadFile').click()">Binary 불러오기</button>
         <input type="file" id="loadFile" accept=".pxs" style="display:none;" onchange="loadBinary(event)">
@@ -74,7 +79,7 @@
     </div>
 
     <!-- 오른쪽: 저장된 스프라이트 목록 -->
-    <div class="sidebar" style="border-left:1px solid #333; border-right:none; width:300px;">
+    <div class="sidebar" style="border-left:1px solid #333; border-right:none; width:380px;">
         <h3>스프라이트 목록</h3>
         <div id="spriteList" class="list" style="display:flex; flex-wrap:wrap;"></div>
     </div>
@@ -90,12 +95,15 @@ let currentZoom = 4;
 let sprites = []; // 저장된 스프라이트 목록
 let currentSpriteIndex = -1;
 let isDrawing = false;
+let autoSaveTimer = null;
 
 // ==================== 초기화 ====================
 function init() {
     loadPaletteFromLocalStorage();
     createPaletteUI();
-    newSprite();
+    loadProjectFromLocalStorage();
+    if (sprites.length === 0) newSprite();
+    else loadSpriteToEditor(currentSpriteIndex);
 }
 
 // ==================== LocalStorage (자동 저장) ====================
@@ -106,6 +114,35 @@ function savePaletteToLocalStorage() {
 function loadPaletteFromLocalStorage() {
     const saved = localStorage.getItem('pixelEditorPalette');
     palette = saved ? JSON.parse(saved) : [...defaultPalette];
+}
+
+function saveToLocalStorage() {
+    const projectData = {
+        sprites: sprites.map(s => ({
+            id: s.id,
+            name: s.name,
+            pixels: Array.from(s.pixels),
+            size: s.size,
+            thumbnail: s.thumbnail
+        })),
+        currentSpriteIndex: currentSpriteIndex
+    };
+    localStorage.setItem('pixelProject_v25', JSON.stringify(projectData));
+}
+
+function loadProjectFromLocalStorage() {
+    const saved = localStorage.getItem('pixelProject_v25');
+    if (saved) {
+        const data = JSON.parse(saved);
+        sprites = data.sprites.map(s => ({
+            id: s.id || Date.now(),
+            name: s.name,
+            pixels: s.pixels,
+            size: s.size,
+            thumbnail: s.thumbnail || null
+        }));
+        currentSpriteIndex = Math.max(0, Math.min(data.currentSpriteIndex || 0, sprites.length - 1));
+    }
 }
 
 // ==================== 기본 팔레트 ====================
@@ -189,19 +226,20 @@ function newSprite() {
     currentSize = parseInt(document.getElementById('sizeSelect').value);
     pixels = new Array(currentSize * currentSize).fill(0);
 
-    const newSpriteObj = {
+    const newSprite = {
         id: Date.now(),
         name: `sprite_${sprites.length + 1}`,
-        pixels: pixels.slice(),   // 깊은 복사
+        pixels: pixels.slice(),
         size: currentSize,
-        visible: true
+        thumbnail: null
     };
 
-    sprites.push(newSpriteObj);
+    sprites.push(newSprite);
     currentSpriteIndex = sprites.length - 1;
     
     renderSpriteList();
     renderCanvas();
+    saveToLocalStorage();
 }
 
 // ==================== 캔버스 렌더링 ====================
@@ -211,12 +249,11 @@ const ctx = canvas.getContext('2d');
 function renderCanvas() {
     canvas.width = currentSize;
     canvas.height = currentSize;
-    ctx.imageSmoothingEnabled = false;
     
     for (let y = 0; y < currentSize; y++) {
         for (let x = 0; x < currentSize; x++) {
             const idx = pixels[y * currentSize + x];
-            const color = palette[idx];
+            const color = palette[idx]|| palette[0];
             ctx.fillStyle = `rgba(${color.r},${color.g},${color.b},${color.a})`;
             ctx.fillRect(x, y, 1, 1);
         }
@@ -227,10 +264,10 @@ function renderCanvas() {
 }
 
 // ==================== 그리기 ====================
-canvas.addEventListener('mousedown', (e) => { isDrawing = true; drawPixel(e); });
-canvas.addEventListener('mousemove', (e) => { if (isDrawing) drawPixel(e); });
-canvas.addEventListener('mouseup', () => isDrawing = false);
-canvas.addEventListener('mouseleave', () => isDrawing = false);
+canvas.addEventListener('mousedown', e => { isDrawing = true; drawPixel(e); });
+canvas.addEventListener('mousemove', e => { if (isDrawing) drawPixel(e); });
+canvas.addEventListener('mouseup', () => { isDrawing = false; updateCurrentSprite(); });
+canvas.addEventListener('mouseleave', () => { isDrawing = false; updateCurrentSprite(); });
 
 function drawPixel(e) {
     const rect = canvas.getBoundingClientRect();
@@ -241,6 +278,34 @@ function drawPixel(e) {
     
     pixels[y * currentSize + x] = selectedColorIndex;
     renderCanvas();
+}
+
+// ==================== 현재 스프라이트 동기화 ====================
+function updateCurrentSprite() {
+    if (currentSpriteIndex < 0) return;
+    sprites[currentSpriteIndex].pixels = pixels.slice(); // 깊은 복사
+    updateThumbnail(currentSpriteIndex);
+    saveToLocalStorage(); // 자동 저장
+}
+
+// ==================== 썸네일 스마트 업데이트 ====================
+function updateThumbnail(index) {
+    const sprite = sprites[index];
+    const temp = document.createElement('canvas');
+    temp.width = sprite.size;
+    temp.height = sprite.size;
+    const tctx = temp.getContext('2d');
+    
+    for (let y = 0; y < sprite.size; y++) {
+        for (let x = 0; x < sprite.size; x++) {
+            const idx = sprite.pixels[y * sprite.size + x];
+            const c = palette[idx] || palette[0];;
+            tctx.fillStyle = `rgba(${c.r},${c.g},${c.b},${c.a})`;
+            tctx.fillRect(x, y, 1, 1);
+        }
+    }
+    sprite.thumbnail = temp.toDataURL();
+    renderSpriteList();
 }
 
 // ==================== 줌 ====================
@@ -277,26 +342,26 @@ document.addEventListener('keydown', (e) => {
 
 // ==================== 4bit Packed + RLE 저장 ====================
 function saveBinary() {
-    const packed = pack4Bit(pixels);
+    if (currentSpriteIndex < 0) return;
+    const sprite = sprites[currentSpriteIndex];
+
+    const packed = pack4Bit(sprite.pixels);
     const compressed = rleCompress(packed);
     
     const buffer = new ArrayBuffer(8 + compressed.length);
     const view = new DataView(buffer);
     const uint8 = new Uint8Array(buffer);
 
-    uint8.set([0x50, 0x58, 0x53, 0x31], 0);           // PXS1 (Pixel Simple v1)
-    view.setUint16(4, currentSize, true);             // Width
-    view.setUint16(6, currentSize, true);             // Height
+    uint8.set([0x50, 0x58, 0x53, 0x32], 0);           // PXS2 (Pixel Simple v2)
+    view.setUint16(4, sprite.size, true);             // Width
+    view.setUint16(6, sprite.size, true);             // Height
     uint8.set(compressed, 8);
 
     const blob = new Blob([uint8], {type: 'application/octet-stream'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `sprite_${currentSize}x${currentSize}.pxs`;
+    a.download = `${sprite.name}_${sprite.size}x${sprite.size}.pxs`;
     a.click();
-
-    // 리스트에 추가
-    addToSpriteList(pixels.slice(), currentSize);
 }
 
 // 4bit packing
@@ -358,18 +423,24 @@ function getThumbnail(sprite) {
     for (let y = 0; y < sprite.size; y++) {
         for (let x = 0; x < sprite.size; x++) {
             const idx = sprite.pixels[y * sprite.size + x];
-            const c = palette[idx];
+            const c = palette[idx] || palette[0];;
             tctx.fillStyle = `rgba(${c.r},${c.g},${c.b},${c.a})`;
             tctx.fillRect(x, y, 1, 1);
         }
     }
-    return temp.toDataURL();
+    sprite.thumbnail = temp.toDataURL();
+    return sprite.thumbnail;
 }
 
+// ==================== 스프라이트 로드 ====================
 function loadSpriteToEditor(index) {
+    if (index < 0 || index >= sprites.length) return;
+    
+    currentSpriteIndex = index;
     const sprite = sprites[index];
     currentSize = sprite.size;
     pixels = sprite.pixels.slice();
+    
     document.getElementById('sizeSelect').value = currentSize;
     renderCanvas();
     renderSpriteList();
@@ -382,6 +453,7 @@ function moveUp(index) {
     if (currentSpriteIndex === index) currentSpriteIndex--;
     else if (currentSpriteIndex === index-1) currentSpriteIndex++;
     renderSpriteList();
+    saveToLocalStorage();
 }
 
 function moveDown(index) {
@@ -390,11 +462,13 @@ function moveDown(index) {
     if (currentSpriteIndex === index) currentSpriteIndex++;
     else if (currentSpriteIndex === index+1) currentSpriteIndex--;
     renderSpriteList();
+    saveToLocalStorage();
 }
 
 // ==================== 기타 함수 ====================
 function renameSprite(index, newName) {
     sprites[index].name = newName || `sprite_${index+1}`;
+    saveToLocalStorage();
 }
 
 function toggleVisible(index) {
@@ -406,8 +480,10 @@ function deleteSprite(index) {
     if (confirm('삭제하시겠습니까?')) {
         sprites.splice(index, 1);
         if (currentSpriteIndex >= sprites.length) currentSpriteIndex = sprites.length - 1;
+        if (currentSpriteIndex < 0 && sprites.length > 0) currentSpriteIndex = 0;
         renderSpriteList();
         if (sprites.length > 0) loadSpriteToEditor(currentSpriteIndex);
+        saveToLocalStorage();
     }
 }
 
@@ -507,6 +583,49 @@ function rleDecompress(compressed) {
         }
     }
     return result;
+}
+
+// ==================== 프로젝트 전체 저장/불러오기 ====================
+function saveProject() {
+    const projectData = {
+        version: "2.4",
+        sprites: sprites.map(s => ({
+            name: s.name,
+            pixels: Array.from(s.pixels),
+            size: s.size
+        })),
+        palette: palette
+    };
+
+    const blob = new Blob([JSON.stringify(projectData, null, 2)], {type: 'application/json'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'pixel_project.pxproj';
+    a.click();
+}
+
+async function loadProject(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    
+    const text = await file.text();
+    const project = JSON.parse(text);
+    
+    sprites = project.sprites.map(s => ({
+        id: Date.now() + Math.random(),
+        name: s.name,
+        pixels: s.pixels,
+        size: s.size,
+        thumbnail: null
+    }));
+    
+    if (project.palette) palette = project.palette;
+    
+    currentSpriteIndex = 0;
+    createPaletteUI();
+    renderSpriteList();
+    loadSpriteToEditor(0);
+    saveToLocalStorage();
 }
 
 // ==================== 시작 ====================
