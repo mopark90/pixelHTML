@@ -123,7 +123,8 @@ function saveToLocalStorage() {
             name: s.name,
             pixels: Array.from(s.pixels),
             size: s.size,
-            thumbnail: s.thumbnail
+            thumbnail: s.thumbnail,
+            visible: s.visible
         })),
         currentSpriteIndex: currentSpriteIndex
     };
@@ -139,7 +140,8 @@ function loadProjectFromLocalStorage() {
             name: s.name,
             pixels: s.pixels,
             size: s.size,
-            thumbnail: s.thumbnail || null
+            thumbnail: s.thumbnail || null,
+            visible: s.visible !== false
         }));
         currentSpriteIndex = Math.max(0, Math.min(data.currentSpriteIndex || 0, sprites.length - 1));
     }
@@ -231,7 +233,8 @@ function newSprite() {
         name: `sprite_${sprites.length + 1}`,
         pixels: pixels.slice(),
         size: currentSize,
-        thumbnail: null
+        thumbnail: null,
+        visible: true
     };
 
     sprites.push(newSprite);
@@ -329,14 +332,25 @@ document.getElementById('canvasArea').addEventListener('wheel', (e) => {
 
 // ==================== 키보드 방향키 (이전/다음) ====================
 document.addEventListener('keydown', (e) => {
-    if (sprites.length === 0) return;
+if (sprites.length === 0) return;
     
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-        currentSpriteIndex = (currentSpriteIndex + 1) % sprites.length;
-        loadSpriteToEditor(currentSpriteIndex);
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-        currentSpriteIndex = (currentSpriteIndex - 1 + sprites.length) % sprites.length;
-        loadSpriteToEditor(currentSpriteIndex);
+    let direction = 0;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') direction = 1;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') direction = -1;
+    
+    if (direction === 0) return;
+
+    let newIndex = currentSpriteIndex;
+    let attempts = 0;
+    
+    do {
+        newIndex = (newIndex + direction + sprites.length) % sprites.length;
+        attempts++;
+    } while (!sprites[newIndex].visible && attempts < sprites.length);
+
+    // visible인 스프라이트를 찾았다면 이동
+    if (sprites[newIndex].visible) {
+        loadSpriteToEditor(newIndex);
     }
 });
 
@@ -401,16 +415,27 @@ function renderSpriteList() {
         const item = document.createElement('div');
         item.className = `sprite-item ${index === currentSpriteIndex ? 'active' : ''}`;
 
+        const opacity = sprite.visible === false ? '0.4' : '1.0';
+        const eyeIcon = sprite.visible === false ? '🙈' : '👁';
+
         item.innerHTML = `
-            <img class="sprite-thumb" src="${getThumbnail(sprite)}">
-            <input type="text" class="sprite-name" value="${sprite.name}" onchange="renameSprite(${index}, this.value)">
-            <button class="move-btn" onclick="moveUp(${index})">↑</button>
-            <button class="move-btn" onclick="moveDown(${index})">↓</button>
-            <button onclick="toggleVisible(${index}); event.stopImmediatePropagation();">👁</button>
+            <img class="sprite-thumb" src="${sprite.thumbnail || getThumbnail(sprite)}" style="opacity:${opacity};">
+            <input type="text" class="sprite-name" value="${sprite.name}" 
+                   onfocus="event.stopImmediatePropagation()" 
+                   onchange="renameSprite(${index}, this.value)">
+            <button class="move-btn" onclick="moveUp(${index}); event.stopImmediatePropagation();">↑</button>
+            <button class="move-btn" onclick="moveDown(${index}); event.stopImmediatePropagation();">↓</button>
+            <button onclick="toggleVisible(${index}); event.stopImmediatePropagation();">${eyeIcon}</button>
             <button onclick="deleteSprite(${index}); event.stopImmediatePropagation();" style="color:#ff6666;">×</button>
         `;
 
-        item.onclick = () => loadSpriteToEditor(index);
+        // item 전체 클릭은 선택만 담당
+        item.addEventListener('click', (e) => {
+            // input이나 button 클릭 시에는 선택하지 않음
+            if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'BUTTON') {
+                loadSpriteToEditor(index);
+            }
+        });
         container.appendChild(item);
     });
 }
@@ -474,6 +499,7 @@ function renameSprite(index, newName) {
 function toggleVisible(index) {
     sprites[index].visible = !sprites[index].visible;
     renderSpriteList();
+    saveToLocalStorage();
 }
 
 function deleteSprite(index) {
